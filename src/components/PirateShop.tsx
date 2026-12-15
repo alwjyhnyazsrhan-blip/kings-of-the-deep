@@ -11,6 +11,8 @@ import {
 } from '../services/financialTransaction';
 import { preloadImageBatch } from '../utils/imagePreloader';
 import { formatCrewRemainingTime, getCrewExpiryTimestamp, getCrewInventoryQty, getShipCrewExpiryTimestamp, isTimedCrewKey } from '../utils/crewDuration';
+import { getStoreDisplayName, getStoreProductId, isNativeStoreApp } from '../utils/storePlatform';
+import { apiUrl } from '../utils/apiUrl';
 
 import rechargeShellGems from '../assets/images/recharge_shell_gems_1787165355968.jpg';
 import rechargeChestGems from '../assets/images/recharge_chest_gems_1787165366961.jpg';
@@ -253,9 +255,11 @@ export default function PirateShop({
   const [shopSubTab, setShopSubTab] = useState<
     'defense' | 'hamour' | 'crew_services' | 'backgrounds' | 'recharge'
   >('defense');
+  const isMobileStore = isNativeStoreApp();
+  const mobileStoreName = getStoreDisplayName();
   const [hideCards, setHideCards] = useState(false);
   const [payingItem, setPayingItem] = useState<RechargePackage | null>(null);
-  const [paymentStep, setPaymentStep] = useState<'select' | 'loading' | 'checkout' | 'verifying' | 'success' | 'error' | 'unavailable'>('select');
+  const [paymentStep, setPaymentStep] = useState<'select' | 'native_iap' | 'loading' | 'checkout' | 'verifying' | 'success' | 'error' | 'unavailable'>('select');
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfigState>({
     loading: true,
     configured: false,
@@ -283,8 +287,19 @@ export default function PirateShop({
   const filteredRecharge = RECHARGE_PACKAGES;
 
   const loadPaymentConfig = useCallback(async (): Promise<PaymentConfigState> => {
+    if (isNativeStoreApp()) {
+      const mobileState: PaymentConfigState = {
+        loading: false,
+        configured: false,
+        testKeyRejected: false,
+        providers: [],
+      };
+      setPaymentConfig(mobileState);
+      setSelectedProvider(null);
+      return mobileState;
+    }
     try {
-      const resp = await fetch('/api/payments/config');
+      const resp = await fetch(apiUrl('/api/payments/config'));
       const data = await resp.json().catch(() => ({}));
       const providers: PaymentProviderStatus[] = Array.isArray(data?.providers) ? data.providers : [];
       const nextState: PaymentConfigState = {
@@ -476,7 +491,7 @@ export default function PirateShop({
 
       try {
         const idToken = await currentUser.getIdToken();
-        const verifyResp = await fetch('/api/payments/verify', {
+        const verifyResp = await fetch(apiUrl('/api/payments/verify'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -601,6 +616,11 @@ export default function PirateShop({
       return;
     }
 
+    if (isMobileStore) {
+      setPaymentStep('native_iap');
+      return;
+    }
+
     setPaymentStep('loading');
     const cfg = await loadPaymentConfig();
     if (!cfg.configured) {
@@ -610,7 +630,62 @@ export default function PirateShop({
     setPaymentStep('select');
   };
 
+  const handleStartNativeIapPurchase = async () => {
+    if (!payingItem) return;
+    if (!isNetworkOnline()) {
+      notifyOfflineBlocked(`شراء باقة ${payingItem.title}`);
+      return;
+    }
+    if (!auth.currentUser) {
+      setPaymentError('⚠️ يجب تسجيل الدخول بحسابك أولاً لإتمام الشراء واستلام العناصر.');
+      setPaymentStep('error');
+      return;
+    }
+
+    const storeName = getStoreDisplayName();
+    const productId = getStoreProductId(payingItem.id);
+    if (!window.NativeStoreBilling?.purchase) {
+      setPaymentError(
+        `بوابة الشراء الرسمي داخل التطبيق جاهزة للربط مع ${storeName} (معرّف المنتج: ${productId}). أضف إضافة الفوترة الأصلية لتفعيل الشراء المباشر.`
+      );
+      setPaymentStep('unavailable');
+      return;
+    }
+
+    setPaymentStep('loading');
+    setPaymentError(null);
+    try {
+      const result = await window.NativeStoreBilling.purchase(productId, payingItem.id);
+      if (result?.cancelled) {
+        setPaymentStep('native_iap');
+        return;
+      }
+      if (!result?.success) {
+        setPaymentError(result?.error || `تعذر إتمام عملية الشراء عبر ${storeName}.`);
+        setPaymentStep('error');
+        return;
+      }
+      await applyPackageRewards(
+        {
+          title: payingItem.title,
+          givesGems: payingItem.givesGems,
+          givesWeapons: payingItem.givesWeapons,
+          givesCrew: payingItem.givesCrew,
+          givesCargoShips: payingItem.givesCargoShips,
+        },
+        `شراء داخل التطبيق عبر ${storeName} (${productId})`
+      );
+    } catch {
+      setPaymentError(`تعذر الاتصال بنظام الشراء داخل التطبيق في ${storeName}.`);
+      setPaymentStep('error');
+    }
+  };
+
   const handleStartRealCheckout = async () => {
+    if (isMobileStore) {
+      setPaymentStep('native_iap');
+      return;
+    }
     if (!payingItem) return;
     if (!isNetworkOnline()) {
       notifyOfflineBlocked('بدء جلسة الدفع الحقيقية');
@@ -632,7 +707,7 @@ export default function PirateShop({
 
     try {
       const idToken = await currentUser.getIdToken();
-      const resp = await fetch('/api/payments/create-checkout', {
+      const resp = await fetch(apiUrl('/api/payments/create-checkout'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -685,10 +760,27 @@ export default function PirateShop({
       });
       return;
     }
+    if (isNativeStoreApp() && window.NativeStoreBilling?.restorePurchases) {
+      try {
+        setIsRestoringOrder(true);
+        const res = await window.NativeStoreBilling.restorePurchases();
+        setRestoreBanner({
+          type: res?.success ? 'success' : 'info',
+          message:
+            res?.message ||
+            (res?.restoredCount
+              ? `✅ تمت استعادة ${res.restoredCount} من المشتريات السابقة بنجاح.`
+              : `تم فحص مشترياتك في ${getStoreDisplayName()} ولا توجد مشتريات معلقة.`),
+        });
+      } finally {
+        setIsRestoringOrder(false);
+      }
+      return;
+    }
     if (!checkoutOrder?.gatewayId || !checkoutOrder?.provider || !checkoutOrder?.packageId) {
       setRestoreBanner({
         type: 'info',
-        message: 'لا توجد أي فواتير دفع حقيقية معلقة بانتظار التأكيد على هذا الحساب.',
+        message: 'لا توجد أي فواتير دفع معلقة بانتظار التأكيد على هذا الحساب.',
       });
       return;
     }
@@ -2861,25 +2953,43 @@ export default function PirateShop({
               <span style={{ fontSize: '26px', color: '#38bdf8' }}>⚓</span>
             </div>
 
-            {/* Gateway Status Banner */}
-            {!paymentConfig.loading && !paymentConfig.configured && (
+            {/* Gateway Status Banner (Web only; Native Mobile uses official Store IAP) */}
+            {isMobileStore ? (
               <div
                 style={{
-                  background: 'rgba(127, 29, 29, 0.42)',
-                  border: '2px solid rgba(248, 113, 113, 0.75)',
+                  background: 'rgba(14, 116, 144, 0.28)',
+                  border: '2px solid rgba(56, 189, 248, 0.65)',
                   borderRadius: '14px',
                   padding: '14px 18px',
-                  color: '#fee2e2',
+                  color: '#e0f2fe',
                   fontSize: '20px',
                   fontWeight: 'bold',
                   lineHeight: '1.6',
                   textAlign: 'center',
                 }}
               >
-                {paymentConfig.testKeyRejected
-                  ? '⛔ تم رفض مفتاح الدفع التجريبي (Test Mode). هذا النظام يعمل بالدفع الحي الحقيقي الصارم فقط ولا يقبل المفاتيح التجريبية.'
-                  : '🔒 بوابة الدفع الحقيقية غير مفعلة حالياً على السيرفر — لن يتم قبول أي دفع وهمي أو منح أي جواهر قبل ربط مفتاح الإنتاج الحقيقي (Moyasar / Stripe).'}
+                🛡️ تتم جميع عمليات الشراء داخل التطبيق رسمياً وبأمان عبر نظام الفوترة المعتمد في {mobileStoreName}.
               </div>
+            ) : (
+              !paymentConfig.loading && !paymentConfig.configured && (
+                <div
+                  style={{
+                    background: 'rgba(127, 29, 29, 0.42)',
+                    border: '2px solid rgba(248, 113, 113, 0.75)',
+                    borderRadius: '14px',
+                    padding: '14px 18px',
+                    color: '#fee2e2',
+                    fontSize: '20px',
+                    fontWeight: 'bold',
+                    lineHeight: '1.6',
+                    textAlign: 'center',
+                  }}
+                >
+                  {paymentConfig.testKeyRejected
+                    ? '⛔ تم رفض مفتاح الدفع التجريبي (Test Mode). هذا النظام يعمل بالدفع الحي الحقيقي الصارم فقط ولا يقبل المفاتيح التجريبية.'
+                    : '🔒 بوابة الدفع الحقيقية غير مفعلة حالياً على السيرفر — لن يتم قبول أي دفع وهمي أو منح أي جواهر قبل ربط مفتاح الإنتاج الحقيقي (Moyasar / Stripe).'}
+                </div>
+              )
             )}
 
             {/* Quick Restore & Warning Bar */}
@@ -3376,7 +3486,91 @@ export default function PirateShop({
             </div>
             )}
 
-            {paymentStep === 'select' && (
+            {paymentStep === 'native_iap' && (
+              <div style={{ textAlign: 'center' }}>
+                <h3 style={{ margin: '0 0 10px 0', color: '#38bdf8', fontSize: '16px' }}>
+                  🛡️ الشراء الرسمي داخل التطبيق ({mobileStoreName})
+                </h3>
+                <p style={{ fontSize: '12.5px', color: '#cbd5e1', lineHeight: '1.7', marginBottom: '12px' }}>
+                  تتم معالجة هذه الباقة بشكل آمن ومباشر عبر حسابك في <strong>{mobileStoreName}</strong> دون مغادرة التطبيق.
+                </p>
+                <div
+                  style={{
+                    background: 'rgba(15, 23, 42, 0.85)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    borderRadius: '10px',
+                    padding: '8px 10px',
+                    fontSize: '11.5px',
+                    color: '#93c5fd',
+                    fontFamily: 'monospace',
+                    direction: 'ltr',
+                    marginBottom: '14px',
+                  }}
+                >
+                  SKU: {getStoreProductId(payingItem.id)}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                  <button
+                    type="button"
+                    onClick={handleStartNativeIapPurchase}
+                    style={{
+                      width: '100%',
+                      background: 'linear-gradient(180deg, #10b981 0%, #059669 100%)',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '10px',
+                      padding: '12px',
+                      fontWeight: '900',
+                      fontSize: '14px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    إتمام الشراء عبر {mobileStoreName} 🔒
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRestoringOrder}
+                    onClick={() => {
+                      setPayingItem(null);
+                      void handleRestorePurchases();
+                    }}
+                    style={{
+                      width: '100%',
+                      background: 'rgba(14, 116, 144, 0.35)',
+                      color: '#bae6fd',
+                      border: '1px solid rgba(56, 189, 248, 0.5)',
+                      borderRadius: '10px',
+                      padding: '10px',
+                      fontWeight: '800',
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    استعادة المشتريات السابقة 🔄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayingItem(null)}
+                    style={{
+                      width: '100%',
+                      background: '#334155',
+                      color: '#cbd5e1',
+                      border: 'none',
+                      borderRadius: '10px',
+                      padding: '9px',
+                      fontWeight: 'bold',
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isMobileStore && paymentStep === 'select' && (
               <div>
                 <h3 style={{ margin: '0 0 12px 0', color: '#fbbf24', fontSize: '15.5px', textAlign: 'center' }}>
                   🔒 اختر بوابة الدفع الحقيقية الآمنة
@@ -3542,13 +3736,11 @@ export default function PirateShop({
               <div style={{ textAlign: 'center' }}>
                 <span style={{ fontSize: '38px', display: 'block', marginBottom: '8px' }}>🔒</span>
                 <strong style={{ fontSize: '15px', color: '#f87171', display: 'block', marginBottom: '8px' }}>
-                  الدفع الحقيقي غير مفعل على السيرفر
+                  خدمة الشحن غير متاحة حالياً
                 </strong>
                 <p style={{ fontSize: '12.5px', color: '#e2e8f0', lineHeight: '1.7', marginBottom: '16px' }}>
                   {paymentError ||
-                    (paymentConfig.testKeyRejected
-                      ? 'تم رفض مفتاح الاختبار التجريبي. نظام الشحن مهيأ للعمل بمفاتيح الإنتاج الحقيقية (sk_live) فقط.'
-                      : 'تم إيقاف الدفع الوهمي والتجريبي نهائياً. لتفعيل الشحن الحقيقي، أضف مفتاح بوابة الدفع الحقيقية (MOYASAR_SECRET_KEY أو STRIPE_SECRET_KEY من النوع Live) في متغيرات البيئة على السيرفر.')}
+                    'باقات الشحن قيد التفعيل حالياً في المتجر. يمكنك الاستمرار باللعب وجمع الذهب والجواهر داخل اللعبة أو المحاولة لاحقاً.'}
                 </p>
                 <button
                   type="button"

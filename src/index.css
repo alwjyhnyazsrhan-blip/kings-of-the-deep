@@ -1,15 +1,40 @@
 @import "tailwindcss";
 
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
 html, body, #root {
   overflow-x: hidden !important;
   overscroll-behavior: none;
   overscroll-behavior-x: none !important;
   touch-action: pan-y;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
-button, [role="button"] {
+body {
+  box-sizing: border-box;
+  padding-top: var(--sat);
+  padding-right: var(--sar);
+  padding-bottom: var(--sab);
+  padding-left: var(--sal);
+  background-color: #0b1329;
+}
+
+button, [role="button"], a {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea, select {
+  font-size: max(16px, 1em);
+  touch-action: manipulation;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 @keyframes shake {

@@ -9,8 +9,134 @@ import dotenv from "dotenv";
 import { requireAuth, AuthRequest } from "./src/middleware/auth.ts";
 import { createClient } from "@supabase/supabase-js";
 import { getRechargePackageById } from "./src/data/rechargeCatalog.ts";
+import {
+  APP_STORE_METADATA,
+  PRIVACY_POLICY_SECTIONS,
+  TERMS_OF_SERVICE_SECTIONS,
+  ACCOUNT_DELETION_STEPS,
+  type LegalSection,
+} from "./src/data/legalContent.ts";
 
 dotenv.config();
+
+const escapeHtml = (input: string): string =>
+  input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const renderLegalHtmlPage = (params: {
+  pageTitle: string;
+  subtitle: string;
+  sections: LegalSection[];
+  extraHtml?: string;
+}): string => {
+  const supportEmail = (
+    process.env.SUPPORT_EMAIL ||
+    process.env.NOTIFICATION_EMAIL ||
+    APP_STORE_METADATA.defaultSupportEmail
+  ).trim();
+  const safeEmail = escapeHtml(supportEmail);
+  const sectionsHtml = params.sections
+    .map(
+      (sec) => `
+      <section class="card">
+        <h2>${escapeHtml(sec.title)}</h2>
+        ${sec.body.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}
+      </section>`
+    )
+    .join("");
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1329" />
+  <title>${escapeHtml(params.pageTitle)} — ${escapeHtml(APP_STORE_METADATA.appName)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: radial-gradient(circle at top, #0c2b56 0%, #061329 55%, #030916 100%);
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.8;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    header {
+      text-align: center;
+      padding: 24px 20px;
+      margin-bottom: 20px;
+      border-radius: 20px;
+      border: 2px solid rgba(234, 184, 75, 0.65);
+      background: rgba(7, 28, 58, 0.92);
+    }
+    header h1 { margin: 0 0 8px; color: #fde047; font-size: 28px; }
+    header p { margin: 0; color: #bae6fd; font-size: 15px; }
+    .meta { margin-top: 10px; font-size: 13px; color: #94a3b8; }
+    .card {
+      background: rgba(10, 26, 52, 0.9);
+      border: 1px solid rgba(217, 167, 62, 0.35);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 10px; color: #fcd34d; font-size: 19px; }
+    .card p { margin: 0 0 10px; font-size: 15px; color: #e2e8f0; }
+    .card p:last-child { margin-bottom: 0; }
+    ol { margin: 0; padding-right: 22px; }
+    ol li { margin-bottom: 8px; font-size: 15px; }
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 24px;
+    }
+    .nav a {
+      color: #fde047;
+      text-decoration: none;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(250, 204, 21, 0.45);
+      background: rgba(15, 23, 42, 0.75);
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .nav a:hover { background: rgba(250, 204, 21, 0.16); }
+    footer { text-align: center; margin-top: 28px; font-size: 13px; color: #94a3b8; }
+    a.email { color: #38bdf8; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>⚓ ${escapeHtml(params.pageTitle)}</h1>
+      <p>${escapeHtml(params.subtitle)}</p>
+      <div class="meta">${escapeHtml(APP_STORE_METADATA.appName)} • الإصدار ${escapeHtml(APP_STORE_METADATA.appVersion)} • آخر تحديث: ${escapeHtml(APP_STORE_METADATA.lastUpdated)}</div>
+    </header>
+    ${sectionsHtml}
+    ${params.extraHtml || ""}
+    <section class="card">
+      <h2>التواصل والدعم الفني</h2>
+      <p>لأي استفسار يتعلق بالخصوصية أو الحسابات أو الدعم الفني، يمكنك التواصل معنا عبر البريد الإلكتروني: <a class="email" href="mailto:${safeEmail}">${safeEmail}</a></p>
+    </section>
+    <nav class="nav" aria-label="روابط قانونية">
+      <a href="/">العودة إلى اللعبة</a>
+      <a href="/privacy">سياسة الخصوصية</a>
+      <a href="/terms">شروط الاستخدام</a>
+      <a href="/delete-account">حذف الحساب</a>
+      <a href="/support">الدعم الفني</a>
+    </nav>
+    <footer>© ${new Date().getFullYear()} ${escapeHtml(APP_STORE_METADATA.appName)} — جميع الحقوق محفوظة.</footer>
+  </div>
+</body>
+</html>`;
+};
 
 const SERVER_SUPABASE_URL =
   process.env.VITE_SUPABASE_URL ||
@@ -112,6 +238,46 @@ function resolveSafeOrigin(req: express.Request): string {
 async function startServer() {
   const app = express();
   const PORT = 3000;
+
+  // Allowlist-based CORS for Capacitor Android/iOS mobile builds calling the cloud API
+  const allowedMobileOrigins = new Set<string>([
+    "capacitor://localhost",
+    "ionic://localhost",
+    "https://localhost",
+    "http://localhost",
+  ]);
+  const configuredOrigins = [
+    process.env.APP_URL || "",
+    ...(process.env.ALLOWED_MOBILE_ORIGINS || "").split(","),
+  ];
+  for (const rawOrigin of configuredOrigins) {
+    const clean = rawOrigin.trim().replace(/\/+$/, "");
+    if (clean) {
+      try {
+        const parsed = new URL(clean);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          allowedMobileOrigins.add(parsed.origin);
+        }
+      } catch {
+        // Ignore malformed origins
+      }
+    }
+  }
+
+  app.use("/api", (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedMobileOrigins.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With");
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+    }
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    next();
+  });
 
   // Middleware to parse JSON
   app.use(express.json());
@@ -699,18 +865,20 @@ async function startServer() {
     }
   });
 
-  // API Route: Delete Account Permanently
-  app.post("/api/auth/delete-account", async (req, res) => {
+  // API Route: Delete Account Permanently (authenticated caller only)
+  app.post("/api/auth/delete-account", requireAuth, async (req: AuthRequest, res) => {
     try {
-      const authHeader = req.headers.authorization;
-      const token = req.body?.token || (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : null);
+      const authenticatedUid = req.user?.uid;
       const { userId, email } = req.body || {};
 
-      if (!userId && !email) {
-        return res.status(400).json({ success: false, error: "معرف المستخدم أو البريد الإلكتروني مطلوب" });
+      if (!authenticatedUid) {
+        return res.status(401).json({ success: false, error: "غير مصرح بتنفيذ هذا الإجراء" });
+      }
+      if (userId && String(userId) !== authenticatedUid) {
+        return res.status(403).json({ success: false, error: "لا يمكنك حذف حساب مستخدم آخر" });
       }
 
-      console.log(`[AUTH] Permanent account deletion requested: userId=${userId}, email=${email}`);
+      console.log(`[AUTH] Permanent account deletion confirmed for uid=${authenticatedUid}, email=${req.user?.email || email || "unknown"}`);
 
       return res.json({
         success: true,
@@ -729,7 +897,7 @@ async function startServer() {
     if (!client_id) {
       return res.status(500).json({
         success: false,
-        error: "لم يتم تكوين GOOGLE_CLIENT_ID في متغيرات البيئة. يرجى تهيئته عبر إعدادات AI Studio."
+        error: "لم يتم تكوين GOOGLE_CLIENT_ID في متغيرات البيئة على الخادم."
       });
     }
 
@@ -943,6 +1111,113 @@ async function startServer() {
         </html>
       `);
     }
+  });
+
+  // Public Store-Required Legal, Support & Account Deletion Pages (Google Play & Apple App Store)
+  app.get("/privacy", (_req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(
+      renderLegalHtmlPage({
+        pageTitle: "سياسة الخصوصية",
+        subtitle: "كيف نحمي بياناتك ونحافظ على خصوصيتك في لعبة ملوك الأعماق",
+        sections: PRIVACY_POLICY_SECTIONS,
+      })
+    );
+  });
+
+  app.get("/terms", (_req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(
+      renderLegalHtmlPage({
+        pageTitle: "شروط الاستخدام",
+        subtitle: "اتفاقية الاستخدام وقواعد المجتمع واللعب العادل في ملوك الأعماق",
+        sections: TERMS_OF_SERVICE_SECTIONS,
+      })
+    );
+  });
+
+  app.get("/delete-account", (_req, res) => {
+    const stepsHtml = `
+      <section class="card">
+        <h2>خطوات حذف الحساب نهائياً</h2>
+        <ol>${ACCOUNT_DELETION_STEPS.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>
+      </section>
+      <section class="card">
+        <h2>البيانات التي يتم حذفها</h2>
+        <p>يشمل الحذف النهائي: بيانات تسجيل الدخول (البريد الإلكتروني ومعرّف الحساب)، تقدم الميناء والسفن والمخزون والجواهر والذهب، وعضوية القبيلة وسجل الترتيب في قوائم المتصدرين.</p>
+      </section>`;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(
+      renderLegalHtmlPage({
+        pageTitle: "حذف الحساب والبيانات",
+        subtitle: "دليل حذف حسابك نهائياً من لعبة ملوك الأعماق وفق متطلبات Google Play وApple App Store",
+        sections: [],
+        extraHtml: stepsHtml,
+      })
+    );
+  });
+
+  app.get("/support", (_req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(
+      renderLegalHtmlPage({
+        pageTitle: "الدعم الفني والمساعدة",
+        subtitle: "فريق دعم لعبة ملوك الأعماق جاهز لمساعدتك في مشاكل الحساب والمشتريات والتبليغات",
+        sections: [
+          {
+            title: "كيف يمكننا مساعدتك؟",
+            body: [
+              "• مشاكل تسجيل الدخول أو استعادة كلمة المرور.",
+              "• استفسارات المشتريات داخل التطبيق واسترجاع الطلبات.",
+              "• الإبلاغ عن المخالفات أو المشاكل التقنية داخل اللعبة.",
+              "يرجى إرفاق «معرّف اللاعب» (متوفر في شاشة الإعدادات) لتسريع معالجة طلبك.",
+            ],
+          },
+        ],
+      })
+    );
+  });
+
+  // Android Digital Asset Links (Google Play Trusted Web Activity & App Links)
+  app.get("/.well-known/assetlinks.json", (_req, res) => {
+    const packageName = (process.env.ANDROID_APP_PACKAGE_NAME || APP_STORE_METADATA.bundleId).trim();
+    const rawFingerprints = (process.env.ANDROID_SHA256_CERT_FINGERPRINT || "").trim();
+    const fingerprints = rawFingerprints
+      ? rawFingerprints.split(",").map((fp) => fp.trim()).filter(Boolean)
+      : ["REPLACE_WITH_GOOGLE_PLAY_APP_SIGNING_SHA256_FINGERPRINT"];
+
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.json([
+      {
+        relation: ["delegate_permission/common.handle_all_urls"],
+        target: {
+          namespace: "android_app",
+          package_name: packageName,
+          sha256_cert_fingerprints: fingerprints,
+        },
+      },
+    ]);
+  });
+
+  // Apple App Site Association (iOS Universal Links & Associated Domains)
+  app.get("/.well-known/apple-app-site-association", (_req, res) => {
+    const teamId = (process.env.APPLE_TEAM_ID || "REPLACE_TEAM_ID").trim();
+    const bundleId = (process.env.IOS_BUNDLE_ID || APP_STORE_METADATA.bundleId).trim();
+
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.json({
+      applinks: {
+        apps: [],
+        details: [
+          {
+            appIDs: [`${teamId}.${bundleId}`],
+            components: [
+              { "/": "/*" },
+            ],
+          },
+        ],
+      },
+    });
   });
 
   // Ensure Service Worker is never cached by reverse proxy or browser

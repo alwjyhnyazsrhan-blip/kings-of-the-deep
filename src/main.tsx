@@ -2,6 +2,7 @@ import React, { StrictMode, Component, ReactNode, ErrorInfo } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { isNativeStoreApp, lockPreferredGameOrientation } from './utils/storePlatform';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -129,4 +130,22 @@ if (rootElement) {
   );
   (window as any).__appLoaded = true;
 }
+
+if (typeof window !== 'undefined') {
+  if (isNativeStoreApp()) {
+    lockPreferredGameOrientation();
+  }
+  if ('serviceWorker' in navigator) {
+    const protocol = window.location.protocol;
+    const isWebSecure = protocol === 'https:' || window.location.hostname === 'localhost';
+    if (isWebSecure && !isNativeStoreApp()) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => {
+          console.warn('[SW] Registration skipped:', err?.message || err);
+        });
+      });
+    }
+  }
+}
+
 

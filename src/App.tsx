@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { apiUrl } from './utils/apiUrl';
 import { supabase, OperationType, handleSupabaseError, isTransientNetworkError } from './supabase';
 import {
   generateUuid,
@@ -9872,7 +9873,7 @@ export default function App() {
 
     // 2. Send API request to server to terminate current session
     try {
-      await fetch('/api/auth/logout', {
+      await fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -9936,7 +9937,7 @@ export default function App() {
 
       // 1. Send API request to server to execute/log permanent deletion
       try {
-        await fetch('/api/auth/delete-account', {
+        await fetch(apiUrl('/api/auth/delete-account'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

@@ -6,20 +6,28 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
   Eye,
   EyeOff,
+  FileText,
   Film,
   Globe,
+  HelpCircle,
   Lock,
   Mail,
   Monitor,
   Palette,
   RefreshCw,
+  Scale,
   Settings,
+  ShieldCheck,
   Trash2,
   User,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import { APP_STORE_METADATA } from '../data/legalContent';
+import { LegalDocsModal, type LegalDocTab } from './LegalDocsModal';
 
 export type GraphicsQuality = 'high' | 'medium' | 'low';
 
@@ -99,6 +107,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Action loading states
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalDocTab | null>(null);
+  const [showIOSInstallGuide, setShowIOSInstallGuide] = useState(false);
+
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const dropdownContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -841,6 +853,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
             <div className="w-[20px] shrink-0" aria-hidden="true" />
           </div>
+
+          {/* ==================== LEGAL, SUPPORT & INSTALL SECTION ==================== */}
+          <div
+            className="mx-auto mt-6 flex w-[92%] flex-col gap-4 rounded-[22px] border-[3px] border-[#D9A73E]/70 px-6 py-5"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(6,28,58,0.92) 0%, rgba(4,20,44,0.96) 100%)',
+              boxShadow: 'inset 0 2px 14px rgba(0,0,0,0.45)',
+            }}
+          >
+            <div className="grid grid-cols-3 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('privacy')}
+                className="flex h-[74px] items-center justify-center gap-2.5 rounded-[18px] border-[2.5px] border-[#D9A73E]/65 bg-[#0B2A52] px-3 text-[24px] font-black text-[#FDE68A] transition-all hover:bg-[#12396B] active:scale-[0.98] cursor-pointer"
+              >
+                <ShieldCheck size={28} strokeWidth={2.4} className="shrink-0 text-[#FACC15]" />
+                <span>الخصوصية</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('terms')}
+                className="flex h-[74px] items-center justify-center gap-2.5 rounded-[18px] border-[2.5px] border-[#D9A73E]/65 bg-[#0B2A52] px-3 text-[24px] font-black text-[#FDE68A] transition-all hover:bg-[#12396B] active:scale-[0.98] cursor-pointer"
+              >
+                <FileText size={28} strokeWidth={2.4} className="shrink-0 text-[#FACC15]" />
+                <span>الشروط</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('support')}
+                className="flex h-[74px] items-center justify-center gap-2.5 rounded-[18px] border-[2.5px] border-[#D9A73E]/65 bg-[#0B2A52] px-3 text-[24px] font-black text-[#FDE68A] transition-all hover:bg-[#12396B] active:scale-[0.98] cursor-pointer"
+              >
+                <HelpCircle size={28} strokeWidth={2.4} className="shrink-0 text-[#FACC15]" />
+                <span>الدعم</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('licenses')}
+                className="inline-flex items-center gap-2 text-[22px] font-extrabold text-[#93C5FD] hover:text-[#FDE047] cursor-pointer"
+              >
+                <Scale size={24} strokeWidth={2.3} />
+                <span>تراخيص المصادر المفتوحة</span>
+              </button>
+
+              {!isInstalled && (isInstallable || isIOS) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (isInstallable) {
+                      const accepted = await install();
+                      if (accepted) {
+                        showToast('تم تثبيت تطبيق ملوك الأعماق بنجاح', 'success');
+                      }
+                    } else if (isIOS) {
+                      setShowIOSInstallGuide(true);
+                    }
+                  }}
+                  className="inline-flex h-[60px] items-center gap-2.5 rounded-full border-[2.5px] border-[#FEF08A] bg-gradient-to-b from-[#FACC15] to-[#CA8A04] px-6 text-[24px] font-black text-[#1E1202] shadow-md transition-all hover:brightness-105 active:scale-95 cursor-pointer"
+                >
+                  <Download size={26} strokeWidth={2.8} />
+                  <span>تثبيت التطبيق</span>
+                </button>
+              )}
+
+              <span className="text-[22px] font-bold text-[#94A3B8]">
+                الإصدار {APP_STORE_METADATA.appVersion}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1081,6 +1165,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 إلغاء
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {legalModalTab && (
+        <LegalDocsModal initialTab={legalModalTab} onClose={() => setLegalModalTab(null)} />
+      )}
+
+      {showIOSInstallGuide && (
+        <div
+          dir="rtl"
+          onClick={() => setShowIOSInstallGuide(false)}
+          className="fixed inset-0 z-[100025] flex items-center justify-center bg-black/80 p-8 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[780px] rounded-[34px] border-[4px] border-[#EAB84B] bg-[#061C3A] p-9 text-center text-white shadow-[0_24px_60px_rgba(0,0,0,0.92)]"
+          >
+            <h3 className="m-0 text-[38px] font-black text-[#FDE047]">
+              تثبيت اللعبة على iPhone / iPad
+            </h3>
+            <p className="mt-5 mb-8 text-[28px] font-bold leading-relaxed text-[#E2F0FF]">
+              1. اضغط على زر <strong>المشاركة (Share)</strong> في شريط متصفح Safari.
+              <br />
+              2. مرّر للأسفل واختر <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowIOSInstallGuide(false)}
+              className="flex h-[88px] w-full items-center justify-center rounded-full border-[3.5px] border-[#FEF08A] bg-gradient-to-b from-[#FACC15] to-[#D97706] text-[32px] font-black text-[#1E1202] cursor-pointer"
+            >
+              حسناً
+            </button>
           </div>
         </div>
       )}
